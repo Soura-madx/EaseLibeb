@@ -1,0 +1,256 @@
+const {
+  default: makeWASocket,
+  DisconnectReason,
+  fetchLatestBaileysVersion,
+  initAuthCreds,
+  BufferJSON,
+  proto,
+} = require('@whiskeysockets/baileys');
+const pino = require('pino');
+const QRCode = require('qrcode');
+const WaAuth = require('../models/WaAuth');
+const Library = require('../models/Library');
+
+// Multi-tenant session registry keyed by libraryId string
+const sessions = new Map();
+
+function getSessionObj(libraryId) {
+  const key = String(libraryId);
+  if (!sessions.has(key)) {
+    sessions.set(key, {
+      sock: null,
+      status: 'disconnected', // 'disconnected' | 'connecting' | 'qr' | 'connected'
+      qr: null,
+      phone: '',
+      error: '',
+      isStarting: false,
+      reconnectTimer: null,
+    });
+  }
+  return sessions.get(key);
+}
+
+async function useMongoAuthState(libraryId) {
+  const writeData = async (data, key) => {
+    const str = JSON.stringify(data, BufferJSON.replacer);
+    await WaAuth.findOneAndUpdate(
+      { library_id: libraryId, key },
+      { value: str },
+      { upsert: true }
+    );
+  };
+
+  const readData = async (key) => {
+    const doc = await WaAuth.findOne({ library_id: libraryId, key }).lean();
+    if (!doc) return null;
+    return JSON.parse(doc.value, BufferJSON.reviver);
+  };
+
+  const removeData = async (key) => {
+    await WaAuth.deleteOne({ library_id: libraryId, key });
+  };
+
+  const creds = (await readData('creds')) || initAuthCreds();
+
+  return {
+    state: {
+      creds,
+      keys: {
+        get: async (type, ids) => {
+          const data = {};
+          await Promise.all(
+            ids.map(async (id) => {
+              let value = await readData(`${type}-${id}`);
+              if (type === 'app-state-sync-key' && value) {
+                value = proto.Message.AppStateSyncKeyData.fromObject(value);
+              }
+              data[id] = value;
+            })
+          );
+          return data;
+        },
+        set: async (data) => {
+          const tasks = [];
+          for (const category in data) {
+            for (const id in data[category]) {
+              const value = data[category][id];
+              const key = `${category}-${id}`;
+              tasks.push(value ? writeData(value, key) : removeData(key));
+            }
+          }
+          await Promise.all(tasks);
+        },
+      },
+    },
+    saveCreds: () => writeData(creds, 'creds'),
+  };
+}
+
+function cleanupSocket(session) {
+  if (session.reconnectTimer) {
+    clearTimeout(session.reconnectTimer);
+    session.reconnectTimer = null;
+  }
+  if (session.sock) {
+    try {
+      session.sock.ev.removeAllListeners();
+      session.sock.end();
+    } catch {}
+    session.sock = null;
+  }
+}
+
+async function startWhatsAppBot(libraryId, forceFresh = false) {
+  const session = getSessionObj(libraryId);
+  if (session.isStarting) return;
+  session.isStarting = true;
+  session.error = '';
+
+  try {
+    cleanupSocket(session);
+    if (forceFresh) {
+      await WaAuth.deleteMany({ library_id: libraryId });
+    }
+
+    session.status = 'connecting';
+    session.qr = null;
+
+    const { state, saveCreds } = await useMongoAuthState(libraryId);
+    const { version } = await fetchLatestBaileysVersion();
+    console.log(`[WA:${libraryId}] Starting with WA Web v${version.join('.')}`);
+
+    const currentSock = makeWASocket({
+      version,
+      auth: state,
+      logger: pino({ level: 'silent' }),
+      printQRInTerminal: false,
+      browser: ['Ubuntu', 'Chrome', '20.0.04'],
+      syncFullHistory: false,
+    });
+
+    session.sock = currentSock;
+    currentSock.ev.on('creds.update', saveCreds);
+
+    currentSock.ev.on('connection.update', async (update) => {
+      if (session.sock !== currentSock) return;
+      const { connection, lastDisconnect, qr } = update;
+
+      if (qr) {
+        session.status = 'qr';
+        session.error = '';
+        session.qr = await QRCode.toDataURL(qr);
+      }
+
+      if (connection === 'open') {
+        session.status = 'connected';
+        session.qr = null;
+        session.error = '';
+        const jid = currentSock?.user?.id || '';
+        session.phone = jid.split(':')[0] || jid.split('@')[0] || '';
+        console.log(`[WA:${libraryId}] Connected as ${session.phone}`);
+      }
+
+      if (connection === 'close') {
+        const statusCode = lastDisconnect?.error?.output?.statusCode;
+        const reasonMsg = lastDisconnect?.error?.message || 'Connection closed';
+        const loggedOut = statusCode === DisconnectReason.loggedOut;
+
+        console.error(`[WA:${libraryId}] Closed | code=${statusCode} | ${reasonMsg}`);
+        session.status = 'disconnected';
+        session.qr = null;
+        session.phone = '';
+        session.error = `${statusCode ? `(${statusCode}) ` : ''}${reasonMsg}`;
+
+        if (loggedOut || statusCode === 401) {
+          await WaAuth.deleteMany({ library_id: libraryId });
+        } else if (statusCode !== 405) {
+          session.reconnectTimer = setTimeout(() => startWhatsAppBot(libraryId, false), 5000);
+        }
+      }
+    });
+  } catch (err) {
+    session.error = err.message;
+    session.status = 'disconnected';
+    console.error(`[WA:${libraryId}] Boot error:`, err.message);
+  } finally {
+    session.isStarting = false;
+  }
+}
+
+async function disconnectWhatsAppBot(libraryId) {
+  const session = getSessionObj(libraryId);
+  try {
+    if (session.sock) await session.sock.logout();
+  } catch {}
+  cleanupSocket(session);
+  await WaAuth.deleteMany({ library_id: libraryId });
+  session.status = 'disconnected';
+  session.qr = null;
+  session.phone = '';
+  session.error = '';
+}
+
+function getWhatsAppStatus(libraryId) {
+  const s = getSessionObj(libraryId);
+  return { status: s.status, qr: s.qr, phone: s.phone, error: s.error };
+}
+
+async function sendWhatsAppMessage(libraryId, phone10, text) {
+  const s = getSessionObj(libraryId);
+  if (!s.sock || s.status !== 'connected') {
+    return { sent: false, reason: 'WhatsApp not connected' };
+  }
+  const clean = String(phone10 || '').replace(/\D/g, '').slice(-10);
+  if (clean.length !== 10) return { sent: false, reason: 'Invalid phone number' };
+
+  try {
+    await s.sock.sendMessage(`91${clean}@s.whatsapp.net`, { text });
+    return { sent: true };
+  } catch (err) {
+    return { sent: false, reason: err.message };
+  }
+}
+
+// Anti-ban sequential bulk sender with randomized delay (3s - 5s)
+async function sendBulkWhatsAppMessages(libraryId, items) {
+  const results = { total: items.length, sent: 0, failed: 0, details: [] };
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const r = await sendWhatsAppMessage(libraryId, item.phone, item.text);
+    if (r.sent) results.sent += 1;
+    else results.failed += 1;
+    results.details.push({ name: item.name, phone: item.phone, ...r });
+
+    if (i < items.length - 1) {
+      const delayMs = 3000 + Math.floor(Math.random() * 2000);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+  return results;
+}
+
+async function initAllWhatsAppSessionsOnBoot() {
+  const libs = await Library.find({
+    is_active: true,
+    $or: [
+      { 'features.whatsapp_automation': true },
+      { 'features.whatsapp_bulk_only': true },
+    ],
+  }).select('_id').lean();
+
+  for (const lib of libs) {
+    const hasCreds = await WaAuth.findOne({ library_id: lib._id, key: 'creds' }).lean();
+    if (hasCreds) {
+      startWhatsAppBot(lib._id, false);
+    }
+  }
+}
+
+module.exports = {
+  startWhatsAppBot,
+  disconnectWhatsAppBot,
+  getWhatsAppStatus,
+  sendWhatsAppMessage,
+  sendBulkWhatsAppMessages,
+  initAllWhatsAppSessionsOnBoot,
+};
