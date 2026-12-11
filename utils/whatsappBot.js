@@ -206,17 +206,11 @@ async function sendWhatsAppMessage(libraryId, phone10, text) {
   if (clean.length !== 10) return { sent: false, reason: 'Invalid phone number' };
 
   try {
-    const rawJid = `91${clean}@s.whatsapp.net`;
-    const [check] = await s.sock.onWhatsApp(rawJid);
-    if (!check?.exists) {
-      return { sent: false, reason: 'Number not on WhatsApp' };
-    }
-    await s.sock.sendMessage(check.jid, { text });
+    await s.sock.sendMessage(`91${clean}@s.whatsapp.net`, { text });
     return { sent: true };
-  }  catch (err) {
-  console.error(`[WA:${libraryId}] FULL SEND ERROR:`, err?.data || err?.output || err);
-  return { sent: false, reason: err.message };
-}
+  } catch (err) {
+    return { sent: false, reason: err.message };
+  }
 }
 
 async function sendBulkWhatsAppMessages(libraryId, items) {
