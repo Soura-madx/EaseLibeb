@@ -213,9 +213,10 @@ async function sendWhatsAppMessage(libraryId, phone10, text) {
     }
     await s.sock.sendMessage(check.jid, { text });
     return { sent: true };
-  } catch (err) {
-    return { sent: false, reason: err.message };
-  }
+  }  catch (err) {
+  console.error(`[WA:${libraryId}] FULL SEND ERROR:`, err?.data || err?.output || err);
+  return { sent: false, reason: err.message };
+}
 }
 
 async function sendBulkWhatsAppMessages(libraryId, items) {
