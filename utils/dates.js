@@ -1,30 +1,32 @@
-const MS_DAY = 24 * 60 * 60 * 1000;
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
-function getISTNow() {
-  const now = new Date();
-  const istOffset = 5.5 * 60 * 60 * 1000;
-  return new Date(now.getTime() + now.getTimezoneOffset() * 60000 + istOffset);
+function startOfDayIST(date = new Date()) {
+  const shifted = new Date(new Date(date).getTime() + IST_OFFSET_MS);
+  shifted.setUTCHours(0, 0, 0, 0);
+  return new Date(shifted.getTime() - IST_OFFSET_MS);
 }
 
 function getISTDateString() {
-  const d = getISTNow();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 }
 
 function getISTTimeHHMM() {
-  const d = getISTNow();
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return new Date().toLocaleTimeString('en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    timeZone: 'Asia/Kolkata',
+  });
+}
+
+function daysLeft(expiryDate, now = new Date()) {
+  if (!expiryDate) return 999;
+  return Math.round((startOfDayIST(expiryDate) - startOfDayIST(now)) / DAY_MS);
 }
 
 function expiryInfo(expiryDate) {
-  const now = new Date();
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const exp = new Date(expiryDate);
-  const expDay = new Date(exp.getFullYear(), exp.getMonth(), exp.getDate());
-  const days_left = Math.round((expDay - today) / MS_DAY);
+  const days_left = daysLeft(expiryDate);
   let color_status = 'active';
   if (days_left < 0) color_status = 'expired';
   else if (days_left <= 3) color_status = 'expiring';
@@ -37,7 +39,15 @@ function fmtDate(d) {
     day: '2-digit',
     month: 'short',
     year: 'numeric',
+    timeZone: 'Asia/Kolkata',
   });
 }
 
-module.exports = { getISTNow, getISTDateString, getISTTimeHHMM, expiryInfo, fmtDate };
+module.exports = {
+  startOfDayIST,
+  getISTDateString,
+  getISTTimeHHMM,
+  daysLeft,
+  expiryInfo,
+  fmtDate,
+};

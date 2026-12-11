@@ -24,6 +24,7 @@ const studentSchema = new mongoose.Schema(
     status: { type: String, enum: ['active', 'vacated'], default: 'active', index: true },
     vacated_at: { type: Date, default: null },
     reopen_count: { type: Number, default: 0 },
+    last_reminded_date: { type: String, default: '' }, // YYYY-MM-DD IST
   },
   { timestamps: true }
 );

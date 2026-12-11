@@ -56,7 +56,7 @@ const librarySchema = new mongoose.Schema(
     late_fee_grace_days: { type: Number, default: 5, min: 0 },
     late_fee_amount: { type: Number, default: 100, min: 0 },
     auto_receipt_wa: { type: Boolean, default: true },
-    reminder_time: { type: String, default: '09:30' }, // HH:mm in IST
+    reminder_time: { type: String, default: '14:15' }, // HH:mm in IST
     last_auto_reminder_date: { type: String, default: '' },
     slot_plans: {
       type: [slotPlanSchema],

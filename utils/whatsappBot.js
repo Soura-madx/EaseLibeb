@@ -11,7 +11,6 @@ const QRCode = require('qrcode');
 const WaAuth = require('../models/WaAuth');
 const Library = require('../models/Library');
 
-// Multi-tenant session registry keyed by libraryId string
 const sessions = new Map();
 
 function getSessionObj(libraryId) {
@@ -103,6 +102,8 @@ function cleanupSocket(session) {
 async function startWhatsAppBot(libraryId, forceFresh = false) {
   const session = getSessionObj(libraryId);
   if (session.isStarting) return;
+  if (!forceFresh && session.status === 'connected' && session.sock) return;
+
   session.isStarting = true;
   session.error = '';
 
@@ -139,6 +140,7 @@ async function startWhatsAppBot(libraryId, forceFresh = false) {
         session.status = 'qr';
         session.error = '';
         session.qr = await QRCode.toDataURL(qr);
+        console.log(`[WA:${libraryId}] QR ready to scan`);
       }
 
       if (connection === 'open') {
@@ -211,7 +213,6 @@ async function sendWhatsAppMessage(libraryId, phone10, text) {
   }
 }
 
-// Anti-ban sequential bulk sender with randomized delay (3s - 5s)
 async function sendBulkWhatsAppMessages(libraryId, items) {
   const results = { total: items.length, sent: 0, failed: 0, details: [] };
   for (let i = 0; i < items.length; i++) {
@@ -222,7 +223,7 @@ async function sendBulkWhatsAppMessages(libraryId, items) {
     results.details.push({ name: item.name, phone: item.phone, ...r });
 
     if (i < items.length - 1) {
-      const delayMs = 3000 + Math.floor(Math.random() * 2000);
+      const delayMs = 6000 + Math.floor(Math.random() * 4000);
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
   }
@@ -241,6 +242,7 @@ async function initAllWhatsAppSessionsOnBoot() {
   for (const lib of libs) {
     const hasCreds = await WaAuth.findOne({ library_id: lib._id, key: 'creds' }).lean();
     if (hasCreds) {
+      console.log(`[WA:${lib._id}] Found saved credentials. Reconnecting...`);
       startWhatsAppBot(lib._id, false);
     }
   }
