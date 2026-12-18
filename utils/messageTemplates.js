@@ -7,13 +7,27 @@ function spaceUnit(businessType) {
 }
 
 function generateReceiptNo() {
-  const d = new Date();
-  const ymd = `${String(d.getFullYear()).slice(-2)}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+  // Always compute date segment in IST to avoid UTC day shift between 12:00 AM and 5:30 AM IST
+  const ist = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+  const ymd = `${String(ist.getUTCFullYear()).slice(-2)}${String(ist.getUTCMonth() + 1).padStart(2, '0')}${String(ist.getUTCDate()).padStart(2, '0')}`;
   const rand = Math.floor(1000 + Math.random() * 9000);
   return `RF-${ymd}-${rand}`;
 }
 
-function buildReceiptMessage({ library, branch, student, amount, lateFee = 0, paymentMode, type, receiptNo }) {
+function buildReceiptMessage({
+  library,
+  branch,
+  student,
+  amount,
+  lateFee = 0,
+  paymentMode,
+  type,
+  receiptNo,
+  months = 1,
+  offerLabel = '',
+  discountAmount = 0,
+  shiftSummary = '',
+}) {
   const unit = spaceUnit(library.business_type);
   const seatText =
     student.seat_type === 'non_reserved'
@@ -28,15 +42,27 @@ function buildReceiptMessage({ library, branch, student, amount, lateFee = 0, pa
       ? 'Shift Upgrade Receipt'
       : 'Admission & Fee Receipt';
 
+  const feeNum = Number(amount || 0);
+  const lateNum = Number(lateFee || 0);
+  const discNum = Number(discountAmount || 0);
+
   const lines = [
     `*${library.name}*${branch && library.features?.multi_branch ? ` (${branch.name})` : ''}`,
     `${title}`,
     receiptNo ? `Receipt No: *${receiptNo}*` : null,
     `------------------------`,
     `Name: *${student.name}*`,
-    `Allocation: ${seatText}`,
-    `Amount Paid: *₹${amount}* (${paymentMode})`,
-    Number(lateFee) > 0 ? `Includes Late Fee: ₹${lateFee}` : null,
+    `Allocation: ${seatText}${shiftSummary ? ` · ${shiftSummary}` : ''}`,
+    Number(months) > 1 ? `Duration: ${Number(months)} months` : null,
+    offerLabel
+      ? `Offer Applied: ${offerLabel}${discNum > 0 ? ` (Saved ₹${discNum})` : ''}`
+      : null,
+    lateNum > 0
+      ? `Fee: ₹${feeNum} | Late Fee: ₹${lateNum}`
+      : null,
+    lateNum > 0
+      ? `Total Paid: *₹${feeNum + lateNum}* (${paymentMode})`
+      : `Amount Paid: *₹${feeNum}* (${paymentMode})`,
     `Join Date: ${fmtDate(student.join_date)}`,
     `Valid Till: *${fmtDate(student.expiry_date)}*`,
     `------------------------`,

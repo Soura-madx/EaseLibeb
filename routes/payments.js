@@ -15,9 +15,13 @@ router.get(
 
     if (month && /^\d{4}-\d{2}$/.test(month)) {
       const [y, m] = month.split('-').map(Number);
-      const start = new Date(y, m - 1, 1);
-      const end = new Date(y, m, 1);
-      query.paid_at = { $gte: start, $lt: end };
+      if (m >= 1 && m <= 12) {
+        const start = new Date(`${month}-01T00:00:00+05:30`);
+        const nextY = m === 12 ? y + 1 : y;
+        const nextM = m === 12 ? 1 : m + 1;
+        const end = new Date(`${nextY}-${String(nextM).padStart(2, '0')}-01T00:00:00+05:30`);
+        query.paid_at = { $gte: start, $lt: end };
+      }
     }
 
     const payments = await Payment.find(query).sort({ paid_at: -1 }).lean();
