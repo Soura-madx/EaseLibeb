@@ -52,8 +52,10 @@ router.post(
     if (st.status !== 'connected') {
       return res.status(400).json({ message: 'WhatsApp is not connected. Please scan QR in Settings first.' });
     }
-    const result = await runRemindersForLibrary(req.library, req.body.branch_id || null);
-    res.json(result);
+   const force = Boolean(req.body.force);
+console.log(`[WA-BULK] lib="${req.library.name}" | branch=${req.body.branch_id || 'ALL'} | force=${force}`);
+const result = await runRemindersForLibrary(req.library, req.body.branch_id || null, { force, source: 'bulk-btn' });
+res.json(result);
   })
 );
 

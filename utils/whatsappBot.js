@@ -123,7 +123,7 @@ async function startWhatsAppBot(libraryId, forceFresh = false) {
     const currentSock = makeWASocket({
       version,
       auth: state,
-      logger: pino({ level: 'silent' }),
+      logger: pino({ level: 'fatal' }),
       printQRInTerminal: false,
       browser: ['Ubuntu', 'Chrome', '20.0.04'],
       syncFullHistory: false,
@@ -163,11 +163,13 @@ async function startWhatsAppBot(libraryId, forceFresh = false) {
         session.phone = '';
         session.error = `${statusCode ? `(${statusCode}) ` : ''}${reasonMsg}`;
 
-        if (loggedOut || statusCode === 401) {
-          await WaAuth.deleteMany({ library_id: libraryId });
-        } else if (statusCode !== 405) {
-          session.reconnectTimer = setTimeout(() => startWhatsAppBot(libraryId, false), 5000);
-        }
+        if (statusCode === 440) {
+  session.error = '(440) Conflict: Doosra server ya library same WhatsApp number chala rahi hai';
+} else if (loggedOut || statusCode === 401) {
+  await WaAuth.deleteMany({ library_id: libraryId });
+} else if (statusCode !== 405) {
+  session.reconnectTimer = setTimeout(() => startWhatsAppBot(libraryId, false), 5000);
+}
       }
     });
   } catch (err) {
@@ -209,7 +211,8 @@ async function sendWhatsAppMessage(libraryId, phone10, text) {
     await s.sock.sendMessage(`91${clean}@s.whatsapp.net`, { text });
     return { sent: true };
   } catch (err) {
-    return { sent: false, reason: err.message };
+   console.error(`[WA:${libraryId}] SEND ERROR -> 91${clean}:`, err?.data || err?.output || err);
+  return { sent: false, reason: err.message };
   }
 }
 
@@ -237,13 +240,16 @@ async function initAllWhatsAppSessionsOnBoot() {
       { 'features.whatsapp_automation': true },
       { 'features.whatsapp_bulk_only': true },
     ],
-  }).select('_id').lean();
+  }).select('_id name features').lean();
 
+  console.log(`[WA-BOOT] Found ${libs.length} WA-enabled active librarie(s).`);
   for (const lib of libs) {
     const hasCreds = await WaAuth.findOne({ library_id: lib._id, key: 'creds' }).lean();
     if (hasCreds) {
-      console.log(`[WA:${lib._id}] Found saved credentials. Reconnecting...`);
+      console.log(`[WA-BOOT] "${lib.name}" (${lib._id}) -> saved creds found, reconnecting...`);
       startWhatsAppBot(lib._id, false);
+    } else {
+      console.log(`[WA-BOOT] "${lib.name}" (${lib._id}) -> SKIPPED (no creds in waauths; scan QR in Settings).`);
     }
   }
 }
